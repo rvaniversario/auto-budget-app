@@ -1,7 +1,9 @@
--- Sync is a Premium feature, enforced on the server. Run with: npx supabase test db
+-- Who may sync, enforced on the server. Sync is free for every signed-in
+-- account for now (migration 20261129000000_free_sync.sql); a user still cannot
+-- ask about another account. Run with: npx supabase test db
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(14);
+select plan(12);
 
 insert into auth.users (id, email, aud, role)
 values
@@ -30,40 +32,29 @@ create function pg_temp.one(id text) returns jsonb language sql as $$
     jsonb_build_object('id', id, 'updatedAt', '2026-11-15T10:00:00.000Z')))
 $$;
 
--- ---- Free account: refused -------------------------------------------------
+-- ---- Free account (no entitlement row): allowed while sync is free ---------
 select pg_temp.act_as('33333333-0000-0000-0000-000000000001');
-select ok(not public.can_sync('33333333-0000-0000-0000-000000000001'), 'a free account cannot sync');
-select throws_ok($$ select public.sync_push('web', '', pg_temp.one('f1')) $$, 'P0001', 'Sync is part of Premium', 'a free account cannot push');
-select throws_ok($$ select public.sync_pull('web', '', 0) $$, 'P0001', 'Sync is part of Premium', 'a free account cannot pull');
-select throws_ok($$ select public.sync_status() $$, 'P0001', 'Sync is part of Premium', 'a free account cannot read sync status');
+select ok(public.can_sync('33333333-0000-0000-0000-000000000001'), 'a free account can sync');
+select is((public.sync_push('web', '', pg_temp.one('f1')) ->> 'accepted')::int, 1, 'a free account can push');
+select is(jsonb_array_length(public.sync_pull('phone', '', 0) -> 'records'), 1, 'a free account can pull');
+select lives_ok($$ select public.sync_status() $$, 'a free account can read sync status');
 select ok(not public.can_sync('33333333-0000-0000-0000-000000000002'), 'a user cannot ask about another account');
 
--- ---- Legacy account: allowed without Premium -------------------------------
+-- ---- Legacy account --------------------------------------------------------
 select pg_temp.act_as('33333333-0000-0000-0000-000000000002');
 select ok(public.can_sync('33333333-0000-0000-0000-000000000002'), 'an account that synced before version 2 can sync');
 select is((public.sync_push('web', '', pg_temp.one('l1')) ->> 'accepted')::int, 1, 'a legacy account can push');
 
--- ---- Trial: allowed --------------------------------------------------------
+-- ---- Trial -----------------------------------------------------------------
 select pg_temp.act_as('33333333-0000-0000-0000-000000000003');
 select is((public.sync_push('web', '', pg_temp.one('t1')) ->> 'accepted')::int, 1, 'a running trial can push');
 select is(jsonb_array_length(public.sync_pull('phone', '', 0) -> 'records'), 1, 'a running trial can pull');
 
--- ---- Expired trial: refused, server copy kept ------------------------------
+-- ---- Expired trial: still allowed, and sees what it synced before ----------
 select pg_temp.act_as('33333333-0000-0000-0000-000000000004');
-select throws_ok($$ select public.sync_pull('web', '', 0) $$, 'P0001', 'Sync is part of Premium', 'sync stops when the trial ends');
-select is((select count(*)::int from public.sync_records), 0, 'row-level security hides synced rows after the trial');
-reset role;
-select is(
-  (select count(*)::int from public.sync_records where user_id = '33333333-0000-0000-0000-000000000004'),
-  1, 'the server copy is kept so sync can resume'
-);
-
--- ---- Unlocking later resumes ----------------------------------------------
-set local role service_role;
-select is((public.grant_premium('33333333-0000-0000-0000-000000000004')).source, 'grant', 'Premium is unlocked');
-reset role;
-select pg_temp.act_as('33333333-0000-0000-0000-000000000004');
-select is(jsonb_array_length(public.sync_pull('web', '', 0) -> 'records'), 1, 'after unlocking, sync resumes with the kept server copy');
+select is(jsonb_array_length(public.sync_pull('web', '', 0) -> 'records'), 1, 'an expired trial can still pull its synced records');
+select is((select count(*)::int from public.sync_records), 1, 'row-level security shows the account its own synced rows');
+select is((select count(*)::int from public.sync_records where user_id <> '33333333-0000-0000-0000-000000000004'), 0, 'row-level security hides other accounts');
 reset role;
 
 select * from finish();

@@ -64,3 +64,6 @@ export const RELEASES: readonly Release[] = [
 
 /** The running app's version (from package.json). */
 export const APP_VERSION: string = __APP_VERSION__
+
+/** The version button and What's new are hidden for now. Set to true to show them again. */
+export const SHOW_VERSION = false

@@ -22,11 +22,18 @@ export interface Entitlement {
   trialAvailable: boolean
   /** When a trial ran out without a purchase; null otherwise. */
   trialEndedAt: string | null
-  /** Sync across devices is allowed: Premium, a running trial, or a legacy account. Mirrors can_sync on the server. */
+  /** Sync across devices is allowed: everyone while SYNC_FREE, else Premium, a running trial, or a legacy account. Mirrors can_sync on the server. */
   canSync: boolean
   /** Sync is free for this account because it synced before version 2. */
   legacySync: boolean
 }
+
+/**
+ * Sync is free for every signed-in account for now, while Premium is paused.
+ * Mirrors can_sync on the server (migration 20261129000000_free_sync.sql); set
+ * both back together to make sync Premium again.
+ */
+export const SYNC_FREE = true
 
 const DAY = 86_400_000
 
@@ -51,7 +58,7 @@ export function evaluateEntitlement(raw: RawEntitlement | null, now: Date = new 
     daysLeft: runningTrial ? Math.max(1, Math.ceil((expires! - now.getTime()) / DAY)) : null,
     trialAvailable: !raw.trial_used && !isPremium,
     trialEndedAt: trialEnded ? raw.expires_at : null,
-    canSync: isPremium || raw.legacy_sync === true,
+    canSync: SYNC_FREE || isPremium || raw.legacy_sync === true,
     legacySync: raw.legacy_sync === true,
   }
 }

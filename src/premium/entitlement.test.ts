@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { evaluateEntitlement, type RawEntitlement } from './entitlement'
+import { SYNC_FREE, evaluateEntitlement, type RawEntitlement } from './entitlement'
 
 const now = new Date('2026-11-12T12:00:00.000Z')
 const raw = (over: Partial<RawEntitlement>): RawEntitlement => ({
@@ -40,16 +40,16 @@ describe('evaluateEntitlement', () => {
     expect(evaluateEntitlement(raw({ plan: 'free', trial_used: true }), now)).toMatchObject({ isPremium: false, trialAvailable: false, trialEndedAt: null })
   })
 
-  it('sync needs Premium, a running trial, or a legacy account', () => {
+  it('sync needs Premium, a running trial, or a legacy account (any signed-in account while sync is free)', () => {
     expect(evaluateEntitlement(null, now).canSync).toBe(false)
-    expect(evaluateEntitlement(raw({}), now).canSync).toBe(false)
+    expect(evaluateEntitlement(raw({}), now).canSync).toBe(SYNC_FREE)
     expect(evaluateEntitlement(raw({ plan: 'premium', source: 'trial', trial_used: true, expires_at: '2026-11-15T10:00:00.000Z' }), now).canSync).toBe(true)
     expect(evaluateEntitlement(raw({ plan: 'premium', source: 'purchase', trial_used: true }), now).canSync).toBe(true)
   })
 
-  it('sync stops when a trial ends, unless the account synced before version 2', () => {
+  it('sync stops when a trial ends (unless sync is free), but not for accounts that synced before version 2', () => {
     const ended = { plan: 'premium' as const, source: 'trial' as const, trial_used: true, expires_at: '2026-11-12T11:59:59.000Z' }
-    expect(evaluateEntitlement(raw(ended), now).canSync).toBe(false)
+    expect(evaluateEntitlement(raw(ended), now).canSync).toBe(SYNC_FREE)
     expect(evaluateEntitlement(raw({ ...ended, legacy_sync: true }), now)).toMatchObject({ canSync: true, legacySync: true, isPremium: false })
   })
 })

@@ -1,8 +1,11 @@
 import { cloudEnabled } from '@/sync'
 
 /**
- * Premium needs the backend (accounts and payments) and the explicit flag.
- * When off, there are no Premium entry points, badges or paywall, and the app
- * behaves like version 1 (apart from the loan account type).
+ * Premium (subscriptions) is switched off for now: no Premium entry points,
+ * badges, paywall or Premium screens, whatever VITE_PREMIUM_ENABLED says.
+ * Set PREMIUM_PAUSED to false to bring it back (it then needs the backend and
+ * VITE_PREMIUM_ENABLED=true, as before).
  */
-export const premiumEnabled = cloudEnabled && import.meta.env.VITE_PREMIUM_ENABLED === 'true'
+const PREMIUM_PAUSED = true
+
+export const premiumEnabled = !PREMIUM_PAUSED && cloudEnabled && import.meta.env.VITE_PREMIUM_ENABLED === 'true'

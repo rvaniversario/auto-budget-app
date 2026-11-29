@@ -3,7 +3,7 @@ import { Sparkles } from 'lucide-react'
 import { formatLongDate } from '@/core'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { safeStorage } from '@/lib/browser'
-import { APP_VERSION, RELEASES } from '@/lib/releases'
+import { APP_VERSION, RELEASES, SHOW_VERSION } from '@/lib/releases'
 import { cn } from '@/lib/utils'
 
 const SEEN_KEY = 'auto-budget:whats-new-seen'
@@ -13,6 +13,11 @@ const SEEN_KEY = 'auto-budget:whats-new-seen'
  * haven't been opened on this device yet; tapping opens What's new.
  */
 export function WhatsNew({ className }: { className?: string }) {
+  if (!SHOW_VERSION) return null
+  return <WhatsNewButton className={className} />
+}
+
+function WhatsNewButton({ className }: { className?: string }) {
   const [seen, setSeen] = useState(() => safeStorage.get(SEEN_KEY) === APP_VERSION)
 
   const onOpenChange = (open: boolean) => {

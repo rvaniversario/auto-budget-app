@@ -8,7 +8,7 @@
 // Every request needs `Authorization: Bearer <access token>` and an
 // `X-Device-Id` header (plus an optional `X-Device-Label`, e.g. "iPhone").
 //
-// Sync is a Premium feature: accounts that cannot sync (see can_sync) get
+// Sync can be a Premium feature (it is free for now, see can_sync): accounts that cannot sync get
 // 403 with code "sync_requires_premium".
 
 import { errorResponse, getCaller, json, preflight } from '../_shared/http.ts'

@@ -5,6 +5,7 @@ import { useShortcuts } from '@/hooks/useShortcuts'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { WhatsNew } from '@/components/WhatsNew'
+import { SHOW_VERSION } from '@/lib/releases'
 import { premiumEnabled, premiumFeature, useEntitlement, type PremiumFeatureId } from '@/premium'
 
 const NAV: { to: string; label: string; icon: LucideIcon }[] = [
@@ -172,9 +173,11 @@ function Sidebar() {
         Press <kbd className="rounded border border-input px-1.5 py-px font-sans text-xs">N</kbd> to add a transaction
       </p>
       {/* The version sits at the very bottom of the sidebar. */}
-      <div className="mx-3 mt-auto">
-        <WhatsNew />
-      </div>
+      {SHOW_VERSION && (
+        <div className="mx-3 mt-auto">
+          <WhatsNew />
+        </div>
+      )}
     </nav>
   )
 }
@@ -231,7 +234,7 @@ export function AppLayout() {
           <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4 md:gap-5 lg:max-w-[1100px] xl:max-w-[1280px]">
             <Outlet />
             {/* Phones and tablets: the version sits at the very bottom of each tab screen. */}
-            {!pushed && (
+            {SHOW_VERSION && !pushed && (
               <div className="flex justify-center pt-2 lg:hidden">
                 <WhatsNew />
               </div>
