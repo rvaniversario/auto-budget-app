@@ -1,14 +1,19 @@
 import { useMemo, useState } from 'react'
-import { Search, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import {
+  addDays,
   alive,
+  budgetPeriodFor,
   centavosToInput,
   formatDayHeading,
   formatMoney,
   formatPeriodDash,
-  formatShortDate,
   isInPeriod,
-  todayISO,
+  moneyInOut,
+  parseISODate,
+  previousBudgetPeriod,
+  weekdayOf,
+  type BudgetPeriod,
   type Transaction,
 } from '@/core'
 import { useAppData } from '@/hooks/useAppData'
@@ -26,25 +31,18 @@ const ALL = '__all__'
 const INCOME = '__income__'
 const TRANSFERS = '__transfers__'
 const BILLS = '__bills__'
-type PeriodFilter = 'month' | 'last' | 'all'
 
-const PERIOD_LABEL: Record<PeriodFilter, string> = {
-  month: 'This budget month',
-  last: 'Last budget month',
-  all: 'All time',
-}
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/** Income in the income colour, expenses in the danger colour, transfers muted. */
+const amountTone = (t: Transaction) =>
+  t.type === 'income' ? 'text-income' : t.type === 'expense' ? 'text-danger-text' : 'text-muted-foreground'
 
 /** `showFee` adds a transfer's fee under the amount, for views without the meta line. */
 export function AmountText({ t, className, showFee }: { t: Transaction; className?: string; showFee?: boolean }) {
   const amount = (
-    <span
-      className={cn(
-        'money whitespace-nowrap font-semibold',
-        t.type === 'income' && 'text-income',
-        t.type === 'transfer' && 'text-muted-foreground',
-        className,
-      )}
-    >
+    <span className={cn('money font-semibold whitespace-nowrap', amountTone(t), className)}>
       {amountSign(t)}
       {formatMoney(t.amount)}
     </span>
@@ -55,6 +53,105 @@ export function AmountText({ t, className, showFee }: { t: Transaction; classNam
       {amount}
       <span className="money text-xs whitespace-nowrap text-muted-foreground">+ {formatMoney(t.fee)} fee</span>
     </span>
+  )
+}
+
+/** "16 [Mon] Nov 2026". */
+function DayLabel({ date }: { date: string }) {
+  const { year, month, day } = parseISODate(date)
+  const weekday = weekdayOf(date)
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="money text-xl leading-none font-bold text-foreground">{day}</span>
+      <span
+        className={cn(
+          'rounded-md px-1.5 py-0.5 text-[11px] leading-none font-semibold',
+          weekday === 0 ? 'bg-danger-tint text-danger-text' : weekday === 6 ? 'bg-success-tint text-success-text' : 'bg-muted text-muted-foreground',
+        )}
+      >
+        {WEEKDAYS[weekday]}
+      </span>
+      <span className="text-[12px] whitespace-nowrap text-muted-foreground">
+        {MONTHS[month - 1]} {year}
+      </span>
+    </span>
+  )
+}
+
+/** A day's money in (income) and out (expenses and transfer fees). */
+function DayTotals({ items, className }: { items: readonly Transaction[]; className?: string }) {
+  const { moneyIn, moneyOut } = moneyInOut(items)
+  return (
+    <span aria-label={`In ${formatMoney(moneyIn)}, out ${formatMoney(moneyOut)}`} className={cn('flex flex-none items-baseline gap-4', className)}>
+      <span className="money whitespace-nowrap text-income">{formatMoney(moneyIn)}</span>
+      <span className="money whitespace-nowrap text-danger-text">{formatMoney(moneyOut)}</span>
+    </span>
+  )
+}
+
+/** ‹ Nov 15 – Dec 14, 2026 › : steps through budget months. Tapping the dates returns to this month. */
+function PeriodSwitcher({
+  period,
+  isCurrent,
+  onPrev,
+  onNext,
+  onReset,
+}: {
+  period: BudgetPeriod
+  isCurrent: boolean
+  onPrev: () => void
+  onNext: () => void
+  onReset: () => void
+}) {
+  const ring = 'outline-none focus-visible:ring-3 focus-visible:ring-ring/50'
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <Button variant="ghost" size="icon" aria-label="Previous budget month" onClick={onPrev}>
+        <ChevronLeft />
+      </Button>
+      <button
+        type="button"
+        onClick={onReset}
+        disabled={isCurrent}
+        aria-label={isCurrent ? undefined : `${formatPeriodDash(period)}. Back to this budget month`}
+        className={cn('flex flex-col items-center rounded-lg px-3 py-1 disabled:cursor-default', ring)}
+      >
+        <span className="money text-[15px] font-semibold">
+          {formatPeriodDash(period)}, {parseISODate(period.end).year}
+        </span>
+        <span className="text-[11px] text-muted-foreground">{isCurrent ? 'This budget month' : 'Tap for this budget month'}</span>
+      </button>
+      <Button variant="ghost" size="icon" aria-label="Next budget month" onClick={onNext}>
+        <ChevronRight />
+      </Button>
+    </div>
+  )
+}
+
+/** Income, expenses and the difference for everything shown. */
+function PeriodSummary({ items }: { items: readonly Transaction[] }) {
+  const { moneyIn, moneyOut } = moneyInOut(items)
+  const net = moneyIn - moneyOut
+  const cell = 'flex flex-col items-center gap-0.5'
+  const label = 'text-[12px] text-muted-foreground'
+  return (
+    <dl aria-label="Totals for this budget month" className="m-0 grid grid-cols-3 rounded-card bg-card px-2 py-3">
+      <div className={cell}>
+        <dt className={label}>Income</dt>
+        <dd className="money m-0 text-base font-semibold text-income">{formatMoney(moneyIn)}</dd>
+      </div>
+      <div className={cell}>
+        <dt className={label}>Expenses</dt>
+        <dd className="money m-0 text-base font-semibold text-danger-text">{formatMoney(moneyOut)}</dd>
+      </div>
+      <div className={cell}>
+        <dt className={label}>Total</dt>
+        <dd className="money m-0 text-base font-semibold">
+          {net < 0 ? '−' : ''}
+          {formatMoney(Math.abs(net))}
+        </dd>
+      </div>
+    </dl>
   )
 }
 
@@ -69,27 +166,28 @@ export function TransactionsScreen() {
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<string>(ALL)
   const [account, setAccount] = useState<string>(ALL)
-  const [period, setPeriod] = useState<PeriodFilter>('month')
+  /** A date inside the budget month being shown; null for the current one. */
+  const [periodDate, setPeriodDate] = useState<string | null>(null)
   const [editing, setEditing] = useState<Transaction | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
   const describe = useMemo(() => makeDescriber(snapshot), [snapshot])
   const accounts = alive(snapshot.accounts)
   const categories = snapshot.categories.filter((c) => !c.deletedAt && !c.archived)
-  // The period filter is only shown on laptops; elsewhere show everything.
-  const effectivePeriod: PeriodFilter = isLg ? period : 'all'
+  const settings = snapshot.settings
+  const period = useMemo(() => (periodDate ? budgetPeriodFor(settings, periodDate) : model.period), [periodDate, settings, model.period])
+  const isCurrent = period.start === model.period.start
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return snapshot.transactions.filter((t) => {
       if (t.deletedAt) return false
+      if (!isInPeriod(t.date, period)) return false
       if (category === INCOME && t.type !== 'income') return false
       if (category === TRANSFERS && t.type !== 'transfer') return false
       if (category === BILLS && !(t.type === 'expense' && !t.categoryId)) return false
       if (![ALL, INCOME, TRANSFERS, BILLS].includes(category) && t.categoryId !== category) return false
       if (account !== ALL && t.accountId !== account && t.toAccountId !== account) return false
-      if (effectivePeriod === 'month' && !isInPeriod(t.date, model.period)) return false
-      if (effectivePeriod === 'last' && !isInPeriod(t.date, model.previousPeriod)) return false
       if (!q) return true
       const d = describe(t)
       return (
@@ -98,7 +196,7 @@ export function TransactionsScreen() {
         centavosToInput(t.amount).includes(q.replace(/[₱,]/g, ''))
       )
     })
-  }, [snapshot, query, category, account, effectivePeriod, model.period, model.previousPeriod, describe])
+  }, [snapshot, query, category, account, period, describe])
 
   const groups = useMemo(() => {
     const map = new Map<string, Transaction[]>()
@@ -107,11 +205,12 @@ export function TransactionsScreen() {
   }, [filtered])
 
   const anyAtAll = snapshot.transactions.some((t) => !t.deletedAt)
+  const anyThisPeriod = snapshot.transactions.some((t) => !t.deletedAt && isInPeriod(t.date, period))
   const selected = filtered.find((t) => t.id === selectedId) ?? null
-  const today = todayISO()
-  const paydaySet = new Set(model.paydays)
-  const dayHeading = (date: string) =>
-    `${date === today ? `Today · ${formatDayHeading(date)}` : formatDayHeading(date)}${paydaySet.has(date) ? ' · Payday' : ''}`
+  const dayLabel = (date: string) => <DayLabel date={date} />
+
+  const goPrev = () => setPeriodDate(previousBudgetPeriod(settings, period).start)
+  const goNext = () => setPeriodDate(addDays(period.end, 1))
 
   const categoryOptions = [
     { value: ALL, label: isMd ? 'All categories' : 'All' },
@@ -122,23 +221,20 @@ export function TransactionsScreen() {
   ]
 
   const count = `${filtered.length} transaction${filtered.length === 1 ? '' : 's'}`
-  const eyebrow = isLg
-    ? effectivePeriod === 'all'
-      ? `All time · ${count}`
-      : `${formatPeriodDash(effectivePeriod === 'month' ? model.period : model.previousPeriod)} · ${count}`
-    : isMd
-      ? count
-      : undefined
 
   const empty = (
     <p className="rounded-card bg-card p-5 text-center text-[13px] text-muted-foreground">
-      {anyAtAll ? 'Nothing matches these filters.' : 'No transactions yet. Add one to see it here.'}
+      {!anyAtAll
+        ? 'No transactions yet. Add one to see it here.'
+        : anyThisPeriod
+          ? 'Nothing matches these filters.'
+          : 'No transactions in this budget month.'}
     </p>
   )
 
   return (
     <>
-      <TabHeader title="Transactions" eyebrow={eyebrow} />
+      <TabHeader title="Transactions" eyebrow={isMd ? count : undefined} />
 
       {isMd ? (
         <div role="search" className="flex flex-wrap items-end gap-3">
@@ -164,15 +260,6 @@ export function TransactionsScreen() {
             onChange={setAccount}
             options={[{ value: ALL, label: 'All accounts' }, ...accounts.map((a) => ({ value: a.id, label: a.name }))]}
           />
-          {isLg && (
-            <FilterSelect
-              id="tx-period"
-              label="Period"
-              value={period}
-              onChange={(v) => setPeriod(v as PeriodFilter)}
-              options={(Object.keys(PERIOD_LABEL) as PeriodFilter[]).map((k) => ({ value: k, label: PERIOD_LABEL[k] }))}
-            />
-          )}
         </div>
       ) : (
         <>
@@ -192,12 +279,16 @@ export function TransactionsScreen() {
         </>
       )}
 
+      <PeriodSwitcher period={period} isCurrent={isCurrent} onPrev={goPrev} onNext={goNext} onReset={() => setPeriodDate(null)} />
+      <PeriodSummary items={filtered} />
+
       {groups.length === 0 ? (
         empty
       ) : isLg ? (
         <div className="flex items-start gap-5">
           <TransactionTable
-            rows={filtered}
+            groups={groups}
+            dayLabel={dayLabel}
             describe={describe}
             selectedId={selected?.id ?? null}
             onSelect={(t) => setSelectedId(t.id)}
@@ -214,13 +305,14 @@ export function TransactionsScreen() {
           />
         </div>
       ) : (
-        <section aria-label="Transactions by day" className="flex flex-col rounded-card bg-card px-4 pt-2 pb-3 md:px-5">
-          {groups.map(([date, items], gi) => (
-            <div key={date}>
-              <h2 className={cn('mt-2.5 mb-0.5 font-sans text-[12px] font-bold text-muted-foreground', gi > 0 && 'border-t border-border pt-2.5')}>
-                {dayHeading(date)}
-              </h2>
-              <ul>
+        <div aria-label="Transactions by day" role="region" className="flex flex-col gap-3">
+          {groups.map(([date, items]) => (
+            <section key={date} aria-label={formatDayHeading(date)} className="overflow-hidden rounded-card bg-card">
+              <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5 md:px-5">
+                <h2 className="min-w-0 font-sans">{dayLabel(date)}</h2>
+                <DayTotals items={items} className="text-[13px] font-semibold" />
+              </div>
+              <ul className="px-2 py-1 md:px-3">
                 {items.map((t) => {
                   const d = describe(t)
                   return (
@@ -228,39 +320,32 @@ export function TransactionsScreen() {
                       <button
                         type="button"
                         onClick={() => setEditing(t)}
-                        aria-label={`${d.title}, ${formatMoney(t.amount)}${t.type === 'transfer' && t.fee ? ` plus ${formatMoney(t.fee)} fee` : ''}. Edit`}
-                        className="-mx-2 w-[calc(100%+16px)] rounded-lg px-2 text-left outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
+                        aria-label={`${d.title}, ${d.category}, ${d.account}, ${formatMoney(t.amount)}${t.type === 'transfer' && t.fee ? ` plus ${formatMoney(t.fee)} fee` : ''}. Edit`}
+                        className="grid min-h-[52px] w-full grid-cols-[minmax(0,5.5rem)_minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50 md:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto]"
                       >
-                        {isMd ? (
-                          <span className="grid min-h-12 grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1fr)_7.5rem] items-center gap-3">
-                            <span className="flex min-w-0 items-center gap-2 truncate text-[13px] font-semibold">
-                              <span className="truncate">{d.title}</span>
+                        <span className="truncate text-[12px] text-muted-foreground">{d.category}</span>
+                        <span className="flex min-w-0 flex-col gap-0.5">
+                          {/* Without a note the title is just the category again: show only the account. */}
+                          {(d.title !== d.category || t.isOneTime) && (
+                            <span className="flex min-w-0 items-center gap-2 text-[13px] font-semibold">
+                              {d.title !== d.category && <span className="truncate">{d.title}</span>}
                               {t.isOneTime && <OneTimeTag />}
                             </span>
-                            <span className="truncate text-sm text-muted-foreground">{d.category}</span>
-                            <span className="truncate text-sm text-muted-foreground">{d.account}</span>
-                            <AmountText t={t} className="text-right text-[13px]" showFee />
+                          )}
+                          <span className={cn('truncate', d.title === d.category ? 'text-[13px]' : 'text-[12px] text-muted-foreground')}>
+                            {d.account}
+                            {t.type === 'transfer' && t.fee ? ` · ${formatMoney(t.fee)} fee` : ''}
                           </span>
-                        ) : (
-                          <span className="flex min-h-[52px] items-center justify-between gap-3 py-1.5">
-                            <span className="flex min-w-0 flex-col gap-0.5">
-                              <span className="flex items-center gap-2 truncate text-[13px] font-semibold">
-                                {d.title}
-                                {t.isOneTime && <OneTimeTag />}
-                              </span>
-                              <span className="truncate text-[12px] text-muted-foreground">{d.meta}</span>
-                            </span>
-                            <AmountText t={t} className="flex-none text-base" />
-                          </span>
-                        )}
+                        </span>
+                        <AmountText t={t} className="text-right text-[14px]" />
                       </button>
                     </li>
                   )
                 })}
               </ul>
-            </div>
+            </section>
           ))}
-        </section>
+        </div>
       )}
 
       <EditTransactionHost transaction={editing} onClose={() => setEditing(null)} />
@@ -308,41 +393,51 @@ const th = 'px-4 py-3 text-left text-xs font-semibold text-muted-foreground'
 const td = 'border-t border-border px-4'
 
 function TransactionTable({
-  rows,
+  groups,
+  dayLabel,
   describe,
   selectedId,
   onSelect,
 }: {
-  rows: Transaction[]
+  /** Transactions by date, newest first. */
+  groups: [string, Transaction[]][]
+  dayLabel: (date: string) => React.ReactNode
   describe: (t: Transaction) => TransactionDescription
   selectedId: string | null
   onSelect: (t: Transaction) => void
 }) {
   return (
     <div className="min-w-0 flex-1 overflow-x-auto rounded-card bg-card">
-      <table className="w-full min-w-[560px] border-collapse">
+      <table className="w-full min-w-[480px] border-collapse">
         <thead>
           <tr>
-            <th scope="col" className={th}>Date</th>
             <th scope="col" className={th}>Note</th>
             <th scope="col" className={th}>Category</th>
             <th scope="col" className={th}>Account</th>
             <th scope="col" className={cn(th, 'text-right')}>Amount</th>
           </tr>
         </thead>
-        <tbody>
-          {rows.map((t) => {
-            const d = describe(t)
-            const isSelected = t.id === selectedId
-            return (
+        {groups.map(([date, items]) => (
+          <tbody key={date}>
+            <tr className="bg-muted/40">
+              <th scope="colgroup" colSpan={3} className={cn(td, 'h-9 text-left text-xs font-bold text-muted-foreground')}>
+                {dayLabel(date)}
+              </th>
+              <td className={cn(td, 'text-right')}>
+                <DayTotals items={items} className="justify-end text-xs font-semibold" />
+              </td>
+            </tr>
+            {items.map((t) => {
+              const d = describe(t)
+              const isSelected = t.id === selectedId
+              return (
               <tr
                 key={t.id}
                 aria-selected={isSelected}
                 onClick={() => onSelect(t)}
                 className={cn('cursor-pointer', isSelected ? 'bg-success-tint' : 'hover:bg-muted/60')}
               >
-                <td className={cn(td, 'h-[52px] whitespace-nowrap text-sm text-muted-foreground')}>{formatShortDate(t.date)}</td>
-                <td className={cn(td, 'text-[13px] font-semibold whitespace-nowrap')}>
+                <td className={cn(td, 'h-[52px] text-[13px] font-semibold whitespace-nowrap')}>
                   <button
                     type="button"
                     onClick={(e) => {
@@ -361,9 +456,10 @@ function TransactionTable({
                   <AmountText t={t} className="text-[13px]" showFee />
                 </td>
               </tr>
-            )
-          })}
-        </tbody>
+              )
+            })}
+          </tbody>
+        ))}
       </table>
     </div>
   )

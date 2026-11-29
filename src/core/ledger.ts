@@ -110,3 +110,20 @@ export function carryOverBefore(transactions: readonly Transaction[], debtIds: r
   const paid = sum(debtIds.map((id) => cardPaymentsInPeriod(id, transactions, before)))
   return incomeTotal(transactions, before) - totalSpent(transactions, before) - paid
 }
+
+/**
+ * Money in and out across some transactions, such as one day's.
+ * In: income. Out: expenses (one-time included) and transfer fees, as in
+ * totalSpent. A transfer's amount only moves money between your own accounts,
+ * so it is neither.
+ */
+export function moneyInOut(transactions: readonly Transaction[]): { moneyIn: Centavos; moneyOut: Centavos } {
+  let moneyIn = 0
+  let moneyOut = 0
+  for (const t of alive(transactions)) {
+    if (t.type === 'income') moneyIn += t.amount
+    else if (t.type === 'expense') moneyOut += t.amount
+    else moneyOut += transferFee(t)
+  }
+  return { moneyIn, moneyOut }
+}
